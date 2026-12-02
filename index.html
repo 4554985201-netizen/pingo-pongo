@@ -1,0 +1,967 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pingo Pongo 2.0</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: #060210;
+    overflow: hidden;
+  }
+  body {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+  }
+  #wrap {
+    position: relative;
+    max-width: 100vw;
+    max-height: 100vh;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 100vh;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    background: #060210;
+  }
+  #msg {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #00f0ff;
+    font-family: monospace;
+    font-size: 18px;
+    text-align: center;
+    background: rgba(6,2,16,0.85);
+    cursor: pointer;
+    z-index: 10;
+  }
+  #msg.hidden { display: none; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="1280" height="720"></canvas>
+  <div id="msg">Clique aqui para começar</div>
+</div>
+<script>
+(function () {
+"use strict";
+
+const JANELA_L = 1280, JANELA_A = 720;
+const LARGURA = 1200, ALTURA = 600;
+const CAMPO_X = (JANELA_L - LARGURA) >> 1;
+const CAMPO_Y = (JANELA_A - ALTURA) >> 1;
+const FPS = 60;
+
+const BOLA_TAM = 12;
+const RAQ_L = 12, RAQ_A = 90;
+const VEL_JOGADOR = 8;
+
+const DIFICULDADES = {
+  facil:   { nome: "Fácil",   vel: 5, erro: 0.32, reacao: [14, 28] },
+  medio:   { nome: "Médio",   vel: 6, erro: 0.18, reacao: [8, 18] },
+  dificil: { nome: "Difícil", vel: 7, erro: 0.08, reacao: [3, 10] },
+};
+
+const VEL_BOLA = 7;
+const VEL_TURBO = 20;
+const VEL_MAX_Y = 15;
+const PONTOS_VITORIA = 20;
+
+const PRETO = [6, 2, 16];
+const BRANCO = [255, 255, 255];
+const CIANO = [0, 240, 255];
+const VERDE = [57, 255, 20];
+const ROSA = [255, 20, 200];
+const AMARELO = [255, 230, 0];
+const ROXO = [90, 30, 160];
+const VERMELHO = [255, 50, 70];
+const CORES_CONFETE = [AMARELO, CIANO, ROSA, VERDE, VERMELHO, BRANCO];
+
+const PODERES = {
+  grande:  ["G", "Raquete grande", VERDE, 8],
+  pequena: ["P", "Encolhe o rival", VERMELHO, 7],
+  gelo:    ["C", "Congela o rival", CIANO, 3],
+  turbo:   ["T", "Bola turbo", AMARELO, 0],
+  multi:   ["M", "Multibola", ROSA, 0],
+  escudo:  ["E", "Escudo no gol", BRANCO, 0],
+};
+const RAIO_ORBE = 18;
+const MAX_ORBES = 3;
+const INTERVALO_ORBE = [4 * FPS, 7 * FPS];
+
+function rgb(c, a) {
+  if (a !== undefined && a < 1) return "rgba(" + c[0] + "," + c[1] + "," + c[2] + "," + a + ")";
+  return "rgb(" + c[0] + "," + c[1] + "," + c[2] + ")";
+}
+function choice(arr) { return arr[(Math.random() * arr.length) | 0]; }
+function randint(a, b) { return a + ((Math.random() * (b - a + 1)) | 0); }
+function uniform(a, b) { return a + Math.random() * (b - a); }
+function pad2(n) { return (n < 10 ? "0" : "") + n; }
+
+function normalizeText(texto) {
+  return String(texto).toUpperCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+const LETRAS = {
+  "A": "01110 10001 10001 11111 10001 10001 10001",
+  "B": "11110 10001 10001 11110 10001 10001 11110",
+  "C": "01110 10001 10000 10000 10000 10001 01110",
+  "D": "11110 10001 10001 10001 10001 10001 11110",
+  "E": "11111 10000 10000 11110 10000 10000 11111",
+  "F": "11111 10000 10000 11110 10000 10000 10000",
+  "G": "01110 10001 10000 10111 10001 10001 01110",
+  "H": "10001 10001 10001 11111 10001 10001 10001",
+  "I": "11111 00100 00100 00100 00100 00100 11111",
+  "J": "00111 00010 00010 00010 00010 10010 01100",
+  "K": "10001 10010 10100 11000 10100 10010 10001",
+  "L": "10000 10000 10000 10000 10000 10000 11111",
+  "M": "10001 11011 10101 10101 10001 10001 10001",
+  "N": "10001 11001 10101 10011 10001 10001 10001",
+  "O": "01110 10001 10001 10001 10001 10001 01110",
+  "P": "11110 10001 10001 11110 10000 10000 10000",
+  "Q": "01110 10001 10001 10001 10101 10010 01101",
+  "R": "11110 10001 10001 11110 10100 10010 10001",
+  "S": "01111 10000 10000 01110 00001 00001 11110",
+  "T": "11111 00100 00100 00100 00100 00100 00100",
+  "U": "10001 10001 10001 10001 10001 10001 01110",
+  "V": "10001 10001 10001 10001 10001 01010 00100",
+  "W": "10001 10001 10001 10101 10101 10101 01010",
+  "X": "10001 10001 01010 00100 01010 10001 10001",
+  "Y": "10001 10001 01010 00100 00100 00100 00100",
+  "Z": "11111 00001 00010 00100 01000 10000 11111",
+  "0": "01110 10001 10011 10101 11001 10001 01110",
+  "1": "00100 01100 00100 00100 00100 00100 01110",
+  "2": "01110 10001 00001 00010 00100 01000 11111",
+  "3": "11110 00001 00001 01110 00001 00001 11110",
+  "4": "00010 00110 01010 10010 11111 00010 00010",
+  "5": "11111 10000 11110 00001 00001 10001 01110",
+  "6": "00110 01000 10000 11110 10001 10001 01110",
+  "7": "11111 00001 00010 00100 01000 01000 01000",
+  "8": "01110 10001 10001 01110 10001 10001 01110",
+  "9": "01110 10001 10001 01111 00001 00010 01100",
+  ":": "00000 00100 00100 00000 00100 00100 00000",
+  "!": "00100 00100 00100 00100 00100 00000 00100",
+  ".": "00000 00000 00000 00000 00000 00100 00100",
+  "-": "00000 00000 00000 11111 00000 00000 00000",
+  "/": "00001 00001 00010 00100 01000 10000 10000",
+  ">": "01000 00100 00010 00001 00010 00100 01000",
+  "<": "00010 00100 01000 10000 01000 00100 00010",
+  " ": "00000 00000 00000 00000 00000 00000 00000",
+};
+
+function desenharTexto(ctx, texto, centro, escala, cor, sombra) {
+  escala = escala || 3;
+  cor = cor || BRANCO;
+  texto = normalizeText(texto);
+  var largura = (texto.length * 6 - 1) * escala;
+  var x0 = centro[0] - (largura >> 1);
+  var y0 = centro[1] - ((7 * escala) >> 1);
+  var camadas = sombra ? [[escala, sombra], [0, cor]] : [[0, cor]];
+  for (var c = 0; c < camadas.length; c++) {
+    var desvio = camadas[c][0];
+    var tinta = camadas[c][1];
+    ctx.fillStyle = rgb(tinta);
+    for (var i = 0; i < texto.length; i++) {
+      var bits = (LETRAS[texto[i]] || "").split(" ");
+      for (var lin = 0; lin < bits.length; lin++) {
+        for (var col = 0; col < bits[lin].length; col++) {
+          if (bits[lin][col] === "1") {
+            ctx.fillRect(
+              x0 + (i * 6 + col) * escala + desvio,
+              y0 + lin * escala + desvio,
+              escala, escala
+            );
+          }
+        }
+      }
+    }
+  }
+}
+
+function desenharBrilho(ctx, rect, cor, tamanho) {
+  tamanho = tamanho || 12;
+  for (var i = 0; i < tamanho; i += 3) {
+    ctx.strokeStyle = rgb(cor, 0.09);
+    ctx.lineWidth = 3;
+    ctx.strokeRect(
+      rect.x - tamanho + i,
+      rect.y - tamanho + i,
+      rect.w + (tamanho - i) * 2,
+      rect.h + (tamanho - i) * 2
+    );
+  }
+}
+
+function desenharFundo(ctx, tempo) {
+  ctx.fillStyle = rgb(PRETO);
+  ctx.fillRect(0, 0, JANELA_L, JANELA_A);
+  for (var i = 0; i < 90; i++) {
+    var x = (i * 211) % JANELA_L;
+    var y = (i * 97) % 430;
+    if (((tempo / 300 | 0) + i) % 7) {
+      ctx.fillStyle = "rgb(150,150,200)";
+      ctx.fillRect(x, y, 3, 3);
+    }
+  }
+  var horizonte = 450;
+  ctx.strokeStyle = rgb(ROSA);
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(0, horizonte);
+  ctx.lineTo(JANELA_L, horizonte);
+  ctx.stroke();
+  ctx.strokeStyle = rgb(ROXO);
+  ctx.lineWidth = 2;
+  for (var i = -12; i <= 12; i++) {
+    ctx.beginPath();
+    ctx.moveTo(JANELA_L / 2 + i * 35, horizonte);
+    ctx.lineTo(JANELA_L / 2 + i * 190, JANELA_A);
+    ctx.stroke();
+  }
+  var fase = (tempo % 800) / 800;
+  for (var i = 0; i < 8; i++) {
+    var y = horizonte + ((((i + fase) / 8) * (i + fase) / 8) * (JANELA_A - horizonte) | 0);
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(JANELA_L, y);
+    ctx.stroke();
+  }
+}
+
+function desenharCrt(ctx) {
+  ctx.fillStyle = "rgba(0,0,0,0.23)";
+  for (var y = 0; y < JANELA_A; y += 4) {
+    ctx.fillRect(0, y, JANELA_L, 1);
+  }
+  for (var i = 0; i < 30; i++) {
+    var alpha = 110 * Math.pow(1 - i / 30, 2) / 255;
+    ctx.strokeStyle = "rgba(0,0,0," + alpha + ")";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(i * 3, i * 3, JANELA_L - i * 6, JANELA_A - i * 6);
+  }
+}
+
+function interpolar(pontos, t) {
+  for (var i = 0; i < pontos.length - 1; i++) {
+    var t0 = pontos[i][0], v0 = pontos[i][1];
+    var t1 = pontos[i + 1][0], v1 = pontos[i + 1][1];
+    if (t <= t1) return v0 + (v1 - v0) * (t - t0) / (t1 - t0);
+  }
+  return pontos[pontos.length - 1][1];
+}
+
+function Confete() {
+  this.x = uniform(-100, JANELA_L + 100);
+  this.w = choice([8, 12]);
+  this.h = choice([8, 12]);
+  this.cor = choice(CORES_CONFETE);
+  this.duracao = uniform(3, 5);
+  this.idade = -Math.random() * 0.5;
+  this.angulo = uniform(0, 360);
+}
+Confete.prototype.atualizar = function (dt) {
+  this.idade += dt;
+  return this.idade < this.duracao;
+};
+Confete.prototype.desenhar = function (ctx) {
+  if (this.idade < 0) return;
+  var t = this.idade / this.duracao;
+  t = t * t * (3 - 2 * t);
+  var y = interpolar([[0, 0], [0.5, 0.5], [0.8, 0.85], [1, 1]], t) * JANELA_A;
+  var dx = interpolar([[0, 0], [0.5, 30], [0.8, -40], [1, 0]], t);
+  var alfa = interpolar([[0, 1], [0.5, 0.9], [0.8, 0.6], [1, 0]], t);
+  var rot = 90 * ((this.angulo + 720 * t) / 90 | 0);
+  ctx.save();
+  ctx.translate(this.x + dx, y);
+  ctx.rotate(rot * Math.PI / 180);
+  ctx.globalAlpha = alfa;
+  ctx.fillStyle = rgb(this.cor);
+  ctx.fillRect(-this.w / 2, -this.h / 2, this.w, this.h);
+  ctx.restore();
+};
+
+function AudioManager() {
+  this.efeitos = {};
+  this.musica = null;
+  this.musicaTocando = false;
+  this.unlocked = false;
+  try {
+    this.efeitos.raquete = new Audio("sons/raquete.mp3");
+    this.efeitos.som_erro = new Audio("sons/som_erro.mp3");
+    this.musica = new Audio("sons/musica.mp3");
+    this.musica.loop = true;
+    this.musica.volume = 0.4;
+  } catch (e) {
+    console.warn("Áudio não disponível", e);
+  }
+}
+AudioManager.prototype.unlock = function () {
+  if (this.unlocked) return;
+  this.unlocked = true;
+};
+AudioManager.prototype.tocar = function (nome) {
+  if (!this.unlocked || !this.efeitos[nome]) return;
+  try {
+    var s = this.efeitos[nome].cloneNode();
+    s.volume = 0.7;
+    s.play().catch(function () {});
+  } catch (e) {}
+};
+AudioManager.prototype.iniciarMusica = function () {
+  if (!this.unlocked || this.musicaTocando || !this.musica) return;
+  var self = this;
+  this.musica.play().then(function () {
+    self.musicaTocando = true;
+  }).catch(function () {});
+};
+
+function colliderect(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function Bola(direcao, principal) {
+  this.rect = { x: LARGURA / 2 - BOLA_TAM / 2, y: ALTURA / 2 - BOLA_TAM / 2, w: BOLA_TAM, h: BOLA_TAM };
+  this.vel_x = VEL_BOLA * direcao;
+  this.vel_y = choice([-4, 4]);
+  this.principal = principal !== false;
+  this.dono = null;
+  this.turbo = false;
+  this.alvo_bot = ALTURA / 2;
+  this.rastro = [];
+}
+Bola.prototype.center = function () {
+  return [this.rect.x + this.rect.w / 2, this.rect.y + this.rect.h / 2];
+};
+
+function Orbe(tipo, x, y) {
+  this.tipo = tipo;
+  this.rect = { x: x - RAIO_ORBE, y: y - RAIO_ORBE, w: RAIO_ORBE * 2, h: RAIO_ORBE * 2 };
+  this.vida = 10 * FPS;
+}
+Orbe.prototype.center = function () {
+  return [this.rect.x + this.rect.w / 2, this.rect.y + this.rect.h / 2];
+};
+
+function Partida(modo, dificuldade, caotico) {
+  this.modo = modo;
+  this.dificuldade = dificuldade || "medio";
+  this.bot = DIFICULDADES[this.dificuldade];
+  this.caotico = !!caotico;
+  var meio = ALTURA / 2 - RAQ_A / 2;
+  this.raquetes = [
+    { x: 30, y: meio, w: RAQ_L, h: RAQ_A },
+    { x: LARGURA - 30 - RAQ_L, y: meio, w: RAQ_L, h: RAQ_A },
+  ];
+  this.pontos = [0, 0];
+  this.efeitos = [{}, {}];
+  this.escudos = [false, false];
+  this.orbes = [];
+  this.proximo_orbe = randint(INTERVALO_ORBE[0], INTERVALO_ORBE[1]);
+  this.aviso = "";
+  this.tempo_aviso = 0;
+  this.espera_bot = 0;
+  this.bolas = [];
+  this.servir();
+}
+Partida.prototype.nome = function (lado) {
+  if (lado === 0) return "P1";
+  return this.modo === "bot" ? "CPU" : "P2";
+};
+Partida.prototype.vencedor = function () {
+  if (this.pontos[0] >= PONTOS_VITORIA) return "Jogador 1";
+  if (this.pontos[1] >= PONTOS_VITORIA) return this.modo === "amigo" ? "Jogador 2" : "Bot";
+  return null;
+};
+Partida.prototype.servir = function () {
+  var bola = new Bola(choice([-1, 1]));
+  this.bolas = [bola].concat(this.bolas.filter(function (b) { return !b.principal; }));
+  this.planejar_bot(bola);
+};
+Partida.prototype.prever_chegada = function (bola) {
+  var x = bola.rect.x, y = bola.rect.y, vy = bola.vel_y;
+  while (x + BOLA_TAM < this.raquetes[1].x) {
+    x += bola.vel_x;
+    y += vy;
+    if (y <= 0) { y = 0; vy = Math.abs(vy); }
+    else if (y + BOLA_TAM >= ALTURA) { y = ALTURA - BOLA_TAM; vy = -Math.abs(vy); }
+  }
+  return y + BOLA_TAM / 2;
+};
+Partida.prototype.planejar_bot = function (bola) {
+  if (this.modo !== "bot") return;
+  this.espera_bot = randint(this.bot.reacao[0], this.bot.reacao[1]);
+  if (bola.vel_x < 0) return;
+  var chegada = this.prever_chegada(bola);
+  var altura = this.raquetes[1].h;
+  var meia = altura >> 1;
+  var desvio;
+  if (Math.random() < this.bot.erro) {
+    desvio = randint(meia + 19, meia + 55) * choice([-1, 1]);
+    if (!(meia <= chegada + desvio && chegada + desvio <= ALTURA - meia)) desvio = -desvio;
+  } else {
+    desvio = randint(-(meia * 2 / 3 | 0), meia * 2 / 3 | 0);
+  }
+  bola.alvo_bot = chegada + desvio;
+};
+Partida.prototype.mover_bot = function (velocidade) {
+  if (this.espera_bot > 0) { this.espera_bot--; return; }
+  var raquete = this.raquetes[1];
+  var chegando = this.bolas.filter(function (b) { return b.vel_x > 0 && b.rect.x < raquete.x; });
+  var alvo;
+  if (chegando.length) {
+    alvo = chegando.reduce(function (a, b) {
+      var ta = (raquete.x - a.rect.x - a.rect.w) / a.vel_x;
+      var tb = (raquete.x - b.rect.x - b.rect.w) / b.vel_x;
+      return ta < tb ? a : b;
+    }).alvo_bot;
+  } else {
+    alvo = ALTURA / 2;
+  }
+  var distancia = alvo - (raquete.y + raquete.h / 2);
+  raquete.y += Math.max(-velocidade, Math.min(velocidade, distancia));
+};
+Partida.prototype.velocidade = function (lado, base) {
+  return ("gelo" in this.efeitos[lado]) ? (base / 3 | 0) : base;
+};
+Partida.prototype.mover_raquetes = function (teclas) {
+  var sobe_1 = teclas.w, desce_1 = teclas.s;
+  var sobe_2 = teclas.up, desce_2 = teclas.down;
+  var esquerda = this.raquetes[0], direita = this.raquetes[1];
+  if (this.modo === "amigo") {
+    esquerda.y += (desce_1 - sobe_1) * this.velocidade(0, VEL_JOGADOR);
+    direita.y += (desce_2 - sobe_2) * this.velocidade(1, VEL_JOGADOR);
+  } else {
+    var direcao = (desce_1 || desce_2) - (sobe_1 || sobe_2);
+    esquerda.y += direcao * this.velocidade(0, VEL_JOGADOR);
+    this.mover_bot(this.velocidade(1, this.bot.vel));
+  }
+  for (var i = 0; i < 2; i++) {
+    var r = this.raquetes[i];
+    r.y = Math.max(0, Math.min(ALTURA - r.h, r.y));
+  }
+};
+Partida.prototype.ajustar_tamanho = function (lado) {
+  var altura = RAQ_A;
+  if ("grande" in this.efeitos[lado]) altura = (altura * 8 / 5) | 0;
+  if ("pequena" in this.efeitos[lado]) altura = (altura * 3 / 5) | 0;
+  var raquete = this.raquetes[lado];
+  if (raquete.h !== altura) {
+    var centro = raquete.y + raquete.h / 2;
+    raquete.h = altura;
+    raquete.y = Math.max(0, Math.min(ALTURA - altura, centro - altura / 2));
+  }
+};
+Partida.prototype.aplicar_poder = function (tipo, bola) {
+  var lado = bola.dono;
+  var rival = 1 - lado;
+  var info = PODERES[tipo];
+  var nome = info[1], segundos = info[3];
+  if (tipo === "grande") {
+    this.efeitos[lado][tipo] = segundos * FPS;
+  } else if (tipo === "pequena" || tipo === "gelo") {
+    this.efeitos[rival][tipo] = segundos * FPS;
+  } else if (tipo === "escudo") {
+    this.escudos[lado] = true;
+  } else if (tipo === "turbo") {
+    bola.turbo = true;
+    bola.vel_x = bola.vel_x > 0 ? VEL_TURBO : -VEL_TURBO;
+    this.planejar_bot(bola);
+  } else if (tipo === "multi") {
+    var dirs = [-6, 6];
+    for (var i = 0; i < dirs.length; i++) {
+      var vel_y = dirs[i];
+      var extra = new Bola(lado === 0 ? 1 : -1, false);
+      extra.rect.x = bola.rect.x;
+      extra.rect.y = bola.rect.y;
+      extra.vel_y = bola.vel_y !== vel_y ? vel_y : (vel_y / 2 | 0);
+      extra.dono = lado;
+      this.bolas.push(extra);
+      this.planejar_bot(extra);
+    }
+  }
+  this.ajustar_tamanho(0);
+  this.ajustar_tamanho(1);
+  this.aviso = this.nome(lado) + ": " + nome + "!";
+  this.tempo_aviso = 2 * FPS;
+};
+Partida.prototype.criar_orbe = function () {
+  for (var tentativa = 0; tentativa < 20; tentativa++) {
+    var tipo = choice(Object.keys(PODERES));
+    var orbe = new Orbe(tipo, randint(220, LARGURA - 220), randint(150, ALTURA - 90));
+    var area = { x: orbe.rect.x - 40, y: orbe.rect.y - 40, w: orbe.rect.w + 80, h: orbe.rect.h + 80 };
+    var colide = false;
+    for (var i = 0; i < this.bolas.length; i++) if (colliderect(area, this.bolas[i].rect)) { colide = true; break; }
+    if (!colide) for (var i = 0; i < this.orbes.length; i++) if (colliderect(area, this.orbes[i].rect)) { colide = true; break; }
+    if (!colide) {
+      this.orbes.push(orbe);
+      return;
+    }
+  }
+};
+Partida.prototype.atualizar_poderes = function () {
+  for (var lado = 0; lado < 2; lado++) {
+    var keys = Object.keys(this.efeitos[lado]);
+    for (var i = 0; i < keys.length; i++) {
+      this.efeitos[lado][keys[i]]--;
+      if (this.efeitos[lado][keys[i]] <= 0) delete this.efeitos[lado][keys[i]];
+    }
+    this.ajustar_tamanho(lado);
+  }
+  for (var i = 0; i < this.orbes.length; i++) this.orbes[i].vida--;
+  this.orbes = this.orbes.filter(function (o) { return o.vida > 0; });
+  this.proximo_orbe--;
+  if (this.proximo_orbe <= 0) {
+    if (this.orbes.length < MAX_ORBES) this.criar_orbe();
+    this.proximo_orbe = randint(INTERVALO_ORBE[0], INTERVALO_ORBE[1]);
+  }
+  this.tempo_aviso = Math.max(0, this.tempo_aviso - 1);
+};
+Partida.prototype.rebater = function (bola, lado) {
+  var direcao = lado === 0 ? 1 : -1;
+  bola.vel_x = VEL_BOLA * direcao;
+  bola.turbo = false;
+  bola.vel_y = Math.max(-VEL_MAX_Y, Math.min(VEL_MAX_Y, bola.vel_y + randint(-2, 2)));
+  bola.dono = lado;
+  this.planejar_bot(bola);
+};
+Partida.prototype.mover_bola = function (bola) {
+  var rect = bola.rect;
+  rect.x += bola.vel_x;
+  rect.y += bola.vel_y;
+  var eventos = [];
+
+  if (rect.y <= 0) { rect.y = 0; bola.vel_y = Math.abs(bola.vel_y); }
+  else if (rect.y + rect.h >= ALTURA) { rect.y = ALTURA - rect.h; bola.vel_y = -Math.abs(bola.vel_y); }
+
+  var esquerda = this.raquetes[0], direita = this.raquetes[1];
+  if (bola.vel_x < 0 && colliderect(rect, esquerda)) {
+    rect.x = esquerda.x + esquerda.w;
+    this.rebater(bola, 0);
+    eventos.push("raquete");
+  } else if (bola.vel_x > 0 && colliderect(rect, direita)) {
+    rect.x = direita.x - rect.w;
+    this.rebater(bola, 1);
+    eventos.push("raquete");
+  }
+
+  if (bola.principal && bola.dono !== null) {
+    for (var i = this.orbes.length - 1; i >= 0; i--) {
+      if (colliderect(rect, this.orbes[i].rect)) {
+        var orbe = this.orbes[i];
+        this.orbes.splice(i, 1);
+        this.aplicar_poder(orbe.tipo, bola);
+        eventos.push("poder");
+      }
+    }
+  }
+
+  var saiu = null;
+  if (rect.x <= 0) saiu = 0;
+  else if (rect.x + rect.w >= LARGURA) saiu = 1;
+
+  if (saiu !== null) {
+    if (this.escudos[saiu]) {
+      this.escudos[saiu] = false;
+      if (saiu === 0) rect.x = 1;
+      else rect.x = LARGURA - rect.w - 1;
+      this.rebater(bola, saiu);
+      eventos.push("raquete");
+    } else {
+      this.pontos[1 - saiu]++;
+      var idx = this.bolas.indexOf(bola);
+      if (idx !== -1) this.bolas.splice(idx, 1);
+      if (bola.principal) this.servir();
+      eventos.push("ponto");
+    }
+  }
+  return eventos;
+};
+Partida.prototype.atualizar = function (teclas) {
+  if (this.caotico) this.atualizar_poderes();
+  this.mover_raquetes(teclas);
+  var eventos = [];
+  var bolas = this.bolas.slice();
+  for (var i = 0; i < bolas.length; i++) {
+    var bola = bolas[i];
+    eventos = eventos.concat(this.mover_bola(bola));
+    bola.rastro = bola.rastro.concat([bola.center()]).slice(-8);
+    if (this.vencedor()) break;
+  }
+  return eventos;
+};
+
+function Botao(texto, centro, tamanho, acao) {
+  this.texto = texto;
+  this.rect = {
+    x: centro[0] - tamanho[0] / 2,
+    y: centro[1] - tamanho[1] / 2,
+    w: tamanho[0],
+    h: tamanho[1],
+  };
+  this.acao = acao;
+}
+Botao.prototype.desenhar = function (ctx, selecionado, escala) {
+  escala = escala || 3;
+  var cor = selecionado ? AMARELO : CIANO;
+  if (selecionado) desenharBrilho(ctx, this.rect, cor, 18);
+  ctx.fillStyle = selecionado ? rgb(cor) : rgb(PRETO);
+  ctx.fillRect(this.rect.x, this.rect.y, this.rect.w, this.rect.h);
+  ctx.strokeStyle = rgb(cor);
+  ctx.lineWidth = 4;
+  ctx.strokeRect(this.rect.x, this.rect.y, this.rect.w, this.rect.h);
+  var texto = (selecionado && this.rect.w > 200) ? ("> " + this.texto + " <") : this.texto;
+  desenharTexto(ctx, texto, [this.rect.x + this.rect.w / 2, this.rect.y + this.rect.h / 2], escala,
+                selecionado ? PRETO : cor);
+};
+Botao.prototype.clicado = function (pos) {
+  return pos.x >= this.rect.x && pos.x <= this.rect.x + this.rect.w &&
+         pos.y >= this.rect.y && pos.y <= this.rect.y + this.rect.h;
+};
+
+function Jogo() {
+  this.canvas = document.getElementById("game");
+  this.ctx = this.canvas.getContext("2d");
+  this.msg = document.getElementById("msg");
+  this.audio = new AudioManager();
+
+  this.campoCanvas = document.createElement("canvas");
+  this.campoCanvas.width = LARGURA;
+  this.campoCanvas.height = ALTURA;
+  this.campoCtx = this.campoCanvas.getContext("2d");
+
+  var cx = JANELA_L / 2;
+  function menu_vertical(y) {
+    var ops = Array.prototype.slice.call(arguments, 1);
+    return ops.map(function (item, i) {
+      return new Botao(item[0], [cx, y + i * 75], [460, 56], item[1]);
+    });
+  }
+
+  this.botoes = {
+    menu: menu_vertical(400, ["Jogar", "escolher"], ["Sair", "sair"]),
+    escolher: menu_vertical(360, ["1P contra bot", "bot"], ["2 jogadores", "amigo"], ["Voltar", "menu"]),
+    dificuldade: menu_vertical(300,
+      ["Fácil", "facil"], ["Médio", "medio"], ["Difícil", "dificil"],
+      ["Voltar", "escolher"]),
+    estilo: menu_vertical(220, ["Clássico", "classico"], ["Caótico", "caotico"], ["Voltar", "voltar"]),
+    jogando: [new Botao("Menu", [cx, CAMPO_Y + ALTURA - 28], [110, 34], "menu")],
+    fim: [new Botao("Voltar ao menu", [cx, 480], [460, 60], "menu")],
+  };
+
+  this.estado = "menu";
+  this.selecionado = 0;
+  this.modo = "bot";
+  this.dificuldade = "medio";
+  this.partida = null;
+  this.confetes = [];
+  this.teclas = { w: 0, s: 0, up: 0, down: 0 };
+  this.mouse = { x: 0, y: 0 };
+  this.tempoInicio = performance.now();
+  this.started = false;
+
+  this.bindEvents();
+}
+
+Jogo.prototype.bindEvents = function () {
+  var self = this;
+
+  function startGame() {
+    if (self.started) return;
+    self.started = true;
+    self.audio.unlock();
+    self.msg.classList.add("hidden");
+    self.loop();
+  }
+
+  this.msg.addEventListener("click", startGame);
+  this.canvas.addEventListener("click", startGame);
+
+  window.addEventListener("keydown", function (e) {
+    if (!self.started) {
+      startGame();
+      return;
+    }
+    if (e.key === "Escape") {
+      self.executar_acao("menu");
+      return;
+    }
+    if (self.estado !== "jogando") {
+      var opcoes = self.botoes[self.estado];
+      if (e.key === "ArrowUp" || e.key === "w" || e.key === "W") {
+        self.selecionado = (self.selecionado - 1 + opcoes.length) % opcoes.length;
+      } else if (e.key === "ArrowDown" || e.key === "s" || e.key === "S") {
+        self.selecionado = (self.selecionado + 1) % opcoes.length;
+      } else if (e.key === "Enter" || e.key === " ") {
+        self.executar_acao(opcoes[self.selecionado].acao);
+      }
+    }
+    if (e.key === "w" || e.key === "W") self.teclas.w = 1;
+    if (e.key === "s" || e.key === "S") self.teclas.s = 1;
+    if (e.key === "ArrowUp") self.teclas.up = 1;
+    if (e.key === "ArrowDown") self.teclas.down = 1;
+  });
+
+  window.addEventListener("keyup", function (e) {
+    if (e.key === "w" || e.key === "W") self.teclas.w = 0;
+    if (e.key === "s" || e.key === "S") self.teclas.s = 0;
+    if (e.key === "ArrowUp") self.teclas.up = 0;
+    if (e.key === "ArrowDown") self.teclas.down = 0;
+  });
+
+  this.canvas.addEventListener("mousemove", function (e) {
+    var rect = self.canvas.getBoundingClientRect();
+    var scaleX = self.canvas.width / rect.width;
+    var scaleY = self.canvas.height / rect.height;
+    self.mouse.x = (e.clientX - rect.left) * scaleX;
+    self.mouse.y = (e.clientY - rect.top) * scaleY;
+    var botoes = self.botoes[self.estado];
+    for (var i = 0; i < botoes.length; i++) {
+      if (botoes[i].clicado(self.mouse)) self.selecionado = i;
+    }
+  });
+
+  this.canvas.addEventListener("mousedown", function (e) {
+    if (!self.started || e.button !== 0) return;
+    var botoes = self.botoes[self.estado];
+    for (var i = 0; i < botoes.length; i++) {
+      if (botoes[i].clicado(self.mouse)) {
+        self.executar_acao(botoes[i].acao);
+        break;
+      }
+    }
+  });
+};
+
+Jogo.prototype.mudar_estado = function (estado) {
+  this.estado = estado;
+  this.selecionado = estado === "dificuldade"
+    ? ["facil", "medio", "dificil"].indexOf(this.dificuldade)
+    : 0;
+};
+
+Jogo.prototype.executar_acao = function (acao) {
+  if (acao === "sair") {
+    this.mudar_estado("menu");
+    return;
+  }
+  if (acao === "bot" || acao === "amigo") {
+    this.modo = acao;
+    this.mudar_estado(acao === "bot" ? "dificuldade" : "estilo");
+  } else if (acao === "facil" || acao === "medio" || acao === "dificil") {
+    this.dificuldade = acao;
+    this.mudar_estado("estilo");
+  } else if (acao === "classico" || acao === "caotico") {
+    this.partida = new Partida(this.modo, this.dificuldade, acao === "caotico");
+    this.mudar_estado("jogando");
+  } else if (acao === "voltar") {
+    this.mudar_estado(this.modo === "bot" ? "dificuldade" : "escolher");
+  } else {
+    this.mudar_estado(acao);
+    if (acao === "escolher") this.audio.iniciarMusica();
+    if (acao === "menu") this.confetes = [];
+  }
+};
+
+Jogo.prototype.atualizar = function (dt) {
+  if (this.estado === "jogando") {
+    var eventos = this.partida.atualizar(this.teclas);
+    if (eventos.indexOf("raquete") !== -1 || eventos.indexOf("poder") !== -1) this.audio.tocar("raquete");
+    if (eventos.indexOf("ponto") !== -1) {
+      this.audio.tocar("som_erro");
+      for (var i = 0; i < 25; i++) this.confetes.push(new Confete());
+      if (this.partida.vencedor()) this.mudar_estado("fim");
+    }
+  }
+  this.confetes = this.confetes.filter(function (c) { return c.atualizar(dt); });
+};
+
+Jogo.prototype.desenhar_orbe = function (orbe, tempo) {
+  if (orbe.vida < 3 * FPS && ((tempo / 120 | 0) % 2)) return;
+  var info = PODERES[orbe.tipo];
+  var letra = info[0], cor = info[2];
+  var raio = RAIO_ORBE + ((tempo / 200 | 0) % 2) * 2;
+  var cx = orbe.center()[0], cy = orbe.center()[1];
+  desenharBrilho(this.campoCtx, orbe.rect, cor, 18);
+  this.campoCtx.fillStyle = rgb(cor);
+  this.campoCtx.beginPath();
+  this.campoCtx.arc(cx, cy, raio, 0, Math.PI * 2);
+  this.campoCtx.fill();
+  this.campoCtx.fillStyle = rgb(PRETO);
+  this.campoCtx.beginPath();
+  this.campoCtx.arc(cx, cy, raio - 4, 0, Math.PI * 2);
+  this.campoCtx.fill();
+  desenharTexto(this.campoCtx, letra, [cx, cy], 3, cor);
+};
+
+Jogo.prototype.desenhar_campo = function () {
+  var tempo = performance.now() - this.tempoInicio;
+  var coresBorda = [CIANO, ROSA, AMARELO, VERDE];
+  var cor_borda = coresBorda[(tempo / 500 | 0) % 4];
+  var moldura = { x: CAMPO_X - 8, y: CAMPO_Y - 8, w: LARGURA + 16, h: ALTURA + 16 };
+  desenharBrilho(this.ctx, moldura, cor_borda, 24);
+  this.ctx.fillStyle = rgb(cor_borda);
+  this.ctx.fillRect(moldura.x, moldura.y, moldura.w, moldura.h);
+
+  var p = this.partida;
+  this.campoCtx.fillStyle = rgb(PRETO);
+  this.campoCtx.fillRect(0, 0, LARGURA, ALTURA);
+
+  this.campoCtx.fillStyle = rgb(ROXO);
+  for (var y = 6; y < ALTURA; y += 28) {
+    this.campoCtx.fillRect(LARGURA / 2 - 4, y, 8, 16);
+  }
+
+  var lados = [[0, LARGURA / 4, VERDE], [1, LARGURA * 3 / 4, ROSA]];
+  for (var li = 0; li < lados.length; li++) {
+    var lado = lados[li][0], x = lados[li][1], cor = lados[li][2];
+    desenharTexto(this.campoCtx, p.nome(lado), [x, 30], 3, cor);
+    desenharTexto(this.campoCtx, pad2(p.pontos[lado]), [x, 90], 9, cor);
+    var ativos = [];
+    var efs = Object.keys(p.efeitos[lado]);
+    for (var i = 0; i < efs.length; i++) {
+      var n = efs[i];
+      ativos.push([PODERES[n][1] + " " + ((p.efeitos[lado][n] / FPS | 0) + 1), PODERES[n][2]]);
+    }
+    if (p.escudos[lado]) ativos.push(["Escudo", BRANCO]);
+    for (var i = 0; i < ativos.length; i++) {
+      desenharTexto(this.campoCtx, ativos[i][0], [x, 145 + i * 22], 2, ativos[i][1]);
+    }
+  }
+
+  for (var i = 0; i < p.orbes.length; i++) this.desenhar_orbe(p.orbes[i], tempo);
+
+  for (var lado = 0; lado < 2; lado++) {
+    if (p.escudos[lado]) {
+      var x = lado === 0 ? 0 : LARGURA - 6;
+      this.campoCtx.fillStyle = rgb(BRANCO);
+      for (var y = 0; y < ALTURA; y += 24) this.campoCtx.fillRect(x, y, 6, 18);
+    }
+  }
+
+  for (var i = 0; i < p.bolas.length; i++) {
+    var bola = p.bolas[i];
+    var cor = bola.principal ? AMARELO : ROSA;
+    if (bola.turbo) cor = VERMELHO;
+    for (var j = 0; j < bola.rastro.length - 1; j++) {
+      var pt = bola.rastro[j];
+      var tam = 3 + j;
+      var tom = [ (cor[0] * (j + 2) / 10) | 0, (cor[1] * (j + 2) / 10) | 0, (cor[2] * (j + 2) / 10) | 0 ];
+      this.campoCtx.fillStyle = rgb(tom);
+      this.campoCtx.fillRect(pt[0] - tam / 2, pt[1] - tam / 2, tam, tam);
+    }
+    desenharBrilho(this.campoCtx, bola.rect, cor);
+    this.campoCtx.fillStyle = rgb(cor);
+    this.campoCtx.fillRect(bola.rect.x, bola.rect.y, bola.rect.w, bola.rect.h);
+  }
+
+  for (var lado = 0; lado < 2; lado++) {
+    var raquete = p.raquetes[lado];
+    var cor = ("gelo" in p.efeitos[lado]) ? CIANO : (lado === 0 ? VERDE : ROSA);
+    desenharBrilho(this.campoCtx, raquete, cor);
+    this.campoCtx.fillStyle = rgb(cor);
+    this.campoCtx.fillRect(raquete.x, raquete.y, raquete.w, raquete.h);
+  }
+
+  if (p.tempo_aviso) {
+    desenharTexto(this.campoCtx, p.aviso, [LARGURA / 2, ALTURA - 90], 3, AMARELO);
+  }
+  if (p.modo === "bot") {
+    desenharTexto(this.campoCtx, p.bot.nome, [LARGURA - 90, ALTURA - 24], 2, ROXO);
+  }
+
+  this.ctx.drawImage(this.campoCanvas, CAMPO_X, CAMPO_Y);
+};
+
+Jogo.prototype.desenhar = function () {
+  var tempo = performance.now() - this.tempoInicio;
+  var pisca = ((tempo / 500 | 0) % 2) === 0;
+  var cx = JANELA_L / 2;
+  var ctx = this.ctx;
+
+  if (this.estado === "jogando") {
+    ctx.fillStyle = rgb(PRETO);
+    ctx.fillRect(0, 0, JANELA_L, JANELA_A);
+    this.desenhar_campo();
+  } else {
+    desenharFundo(ctx, tempo);
+  }
+
+  if (this.estado === "menu") {
+    desenharTexto(ctx, "PINGO PONGO", [cx, 150], 12, AMARELO, ROSA);
+    desenharTexto(ctx, "2.0", [cx, 245], 7, CIANO, ROXO);
+    if (pisca) desenharTexto(ctx, "Insira uma ficha", [cx, 320], 3);
+    desenharTexto(ctx, "Setas e Enter ou mouse", [cx, 580], 2);
+  } else if (this.estado === "escolher") {
+    desenharTexto(ctx, "Escolha o modo", [cx, 160], 8, AMARELO, ROSA);
+    desenharTexto(ctx, "Contra bot: W/S ou setas", [cx, 250], 2);
+    desenharTexto(ctx, "2 jogadores: W/S e setas", [cx, 280], 2);
+  } else if (this.estado === "dificuldade") {
+    desenharTexto(ctx, "Dificuldade", [cx, 150], 9, AMARELO, ROSA);
+    desenharTexto(ctx, "Nível do bot", [cx, 220], 3);
+  } else if (this.estado === "estilo") {
+    desenharTexto(ctx, "Tipo de jogo", [cx, 110], 8, AMARELO, ROSA);
+    desenharTexto(ctx, "No caótico, quem rebateu a bola ganha o orbe", [cx, 450], 2);
+    var poderes = Object.keys(PODERES);
+    for (var i = 0; i < poderes.length; i++) {
+      var info = PODERES[poderes[i]];
+      var x = i < 3 ? cx - 220 : cx + 220;
+      desenharTexto(ctx, info[0] + " - " + info[1], [x, 500 + (i % 3) * 40], 3, info[2]);
+    }
+  } else if (this.estado === "fim") {
+    var p = this.partida;
+    var titulo = p.vencedor() === "Bot" ? "Game over" : "Vitoria!";
+    desenharTexto(ctx, titulo, [cx, 170], 12, AMARELO, ROSA);
+    if (pisca) desenharTexto(ctx, p.vencedor() + " venceu!", [cx, 300], 5, CIANO);
+    desenharTexto(ctx, pad2(p.pontos[0]) + " - " + pad2(p.pontos[1]), [cx, 380], 6);
+  }
+
+  var botoes = this.botoes[this.estado];
+  for (var i = 0; i < botoes.length; i++) {
+    if (this.estado === "jogando") {
+      botoes[i].desenhar(ctx, botoes[i].clicado(this.mouse), 2);
+    } else {
+      botoes[i].desenhar(ctx, i === this.selecionado);
+    }
+  }
+
+  for (var i = 0; i < this.confetes.length; i++) this.confetes[i].desenhar(ctx);
+
+  desenharCrt(ctx);
+};
+
+Jogo.prototype.loop = function () {
+  var self = this;
+  var last = performance.now();
+  function tick(now) {
+    var dt = Math.min((now - last) / 1000, 0.05);
+    last = now;
+    self.atualizar(dt);
+    self.desenhar();
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+};
+
+try {
+  new Jogo();
+} catch (e) {
+  document.getElementById("msg").textContent = "Erro: " + e.message;
+  console.error(e);
+}
+})();
+</script>
+</body>
+</html>
